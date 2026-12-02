@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+output/
+glossary/corrections.json
+glossary/*.lock
+.DS_Store
+*.zip

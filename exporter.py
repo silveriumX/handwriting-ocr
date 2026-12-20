@@ -205,3 +205,120 @@ class GoogleDocPublisher:
                 body={"type": "anyone", "role": "writer", "allowFileDiscovery": False},
             ).execute()
         return f"https://docs.google.com/document/d/{doc_id}/edit"
+
+
+def _clean_telegram_text(value):
+    text = str(value or "").strip()
+    return (
+        text.replace("\u00ab", '"')
+        .replace("\u00bb", '"')
+        .replace("\u2014", "-")
+        .replace("`", "")
+    )
+
+
+def render_telegram_text(title, pages, tasks, uncertain, blocks=None, google_doc_url=None):
+    """Render clean plain-text message body ready for Telegram plus Google Doc link."""
+    sections = []
+    if blocks:
+        for block in blocks:
+            kind = block.get("type")
+            if kind == "heading":
+                text = _clean_telegram_text(block.get("text"))
+                if text:
+                    sections.append(text)
+            elif kind == "paragraph":
+                text = _clean_telegram_text(block.get("text"))
+                if text:
+                    sections.append(text)
+            elif kind == "list":
+                lines = []
+                for index, item in enumerate(block.get("items") or [], 1):
+                    text = _clean_telegram_text(item.get("text"))
+                    if not text:
+                        continue
+                    prefix = f"{index}." if block.get("ordered") else "-"
+                    if item.get("crossed_out"):
+                        lines.append(f"{prefix} ✓ {text}")
+                    else:
+                        lines.append(f"{prefix} {text}")
+                if lines:
+                    sections.append("\n".join(lines))
+            elif kind == "callout":
+                text = _clean_telegram_text(block.get("text"))
+                if text:
+                    sections.append(f"Заметка: {text}")
+            elif kind == "table":
+                headers = [_clean_telegram_text(h) for h in (block.get("headers") or [])]
+                rows = block.get("rows") or []
+                lines = []
+                if headers:
+                    lines.append(" | ".join(headers))
+                for row in rows:
+                    cells = [_clean_telegram_text(c) for c in row]
+                    if any(cells):
+                        lines.append(" | ".join(cells))
+                if lines:
+                    sections.append("\n".join(lines))
+    if not sections:
+        lines = []
+        for number, page in enumerate(pages, 1):
+            if len(pages) > 1:
+                lines.append(f"Страница {number}")
+            for line in page.get("lines") or []:
+                text = _clean_telegram_text(line.get("text"))
+                if not text:
+                    continue
+                if line.get("status") == "crossed_out":
+                    lines.append(f"✓ {text}")
+                else:
+                    lines.append(text)
+        if lines:
+            sections.append("\n".join(lines))
+        else:
+            sections.append("На фото не найдено рукописного текста.")
+
+    if uncertain:
+        notes = ["Уточнить:"]
+        for item in uncertain:
+            options = " / ".join(
+                dict.fromkeys(
+                    _clean_telegram_text(v)
+                    for v in [item["reading"], *item.get("alternatives", [])]
+                    if str(v or "").strip()
+                )
+            )
+            notes.append(f"- стр. {item['page']}, строка {item['line_id']}: {options}")
+        sections.append("\n".join(notes))
+
+    if google_doc_url:
+        sections.append(f"Документ: {google_doc_url}")
+
+    return "\n\n".join(part for part in sections if part).strip()
+
+
+def split_telegram_messages(text, limit=3900):
+    """Split plain text into Telegram-safe chunks (<= limit chars) preserving paragraphs."""
+    remaining = (text or "").strip()
+    if not remaining:
+        return []
+    if limit < 100:
+        raise ValueError("limit must be at least 100")
+    chunks = []
+    while remaining:
+        if len(remaining) <= limit:
+            chunks.append(remaining)
+            break
+        cut = remaining.rfind("\n\n", 0, limit + 1)
+        if cut < limit // 3:
+            cut = remaining.rfind("\n", 0, limit + 1)
+        if cut < limit // 3:
+            cut = remaining.rfind(" ", 0, limit + 1)
+        if cut <= 0:
+            cut = limit
+        chunk = remaining[:cut].rstrip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[cut:].lstrip()
+    return chunks
+

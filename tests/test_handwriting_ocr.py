@@ -141,6 +141,57 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("<h2>Цифровая версия документа</h2>", html)
         self.assertIn("<s>Купить бумагу</s>", html)
 
+    def test_telegram_text_and_splitting(self):
+        blocks = [
+            {"type": "heading", "level": 3, "text": "Итоги дня — «главное»"},
+            {"type": "paragraph", "text": "Позвонить в Vizium."},
+            {"type": "list", "ordered": False, "items": [{"text": "Купить бумагу", "crossed_out": True}, {"text": "Проверить склад", "crossed_out": False}]},
+        ]
+        uncertain = [{"page": 1, "line_id": 2, "reading": "слово", "alternatives": ["слово2"]}]
+        url = "https://docs.google.com/document/d/abc123/edit"
+        tg = exporter.render_telegram_text("Тест", [], {}, uncertain, blocks, google_doc_url=url)
+        self.assertIn('Итоги дня - "главное"', tg)
+        self.assertIn("- ✓ Купить бумагу", tg)
+        self.assertIn("- Проверить склад", tg)
+        self.assertIn("Уточнить:\n- стр. 1, строка 2: слово / слово2", tg)
+        self.assertTrue(tg.endswith(f"Документ: {url}"))
+
+        long_text = "\n\n".join(f"Абзац {i}: " + ("текст " * 30) for i in range(25))
+        parts = exporter.split_telegram_messages(long_text, limit=600)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p) <= 600 for p in parts))
+        self.assertEqual("\n\n".join(parts).replace("\n\n", " ").split(), long_text.replace("\n\n", " ").split())
+
+    def test_telegram_marker_resolution(self):
+        from telegram_input import photos_for
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            media_dir = root / "media" / "42"
+            media_dir.mkdir(parents=True)
+            img1 = media_dir / "p1.jpg"
+            img2 = media_dir / "p2.jpg"
+            img1.write_bytes(b"1")
+            img2.write_bytes(b"2")
+            marker = "DVORREQ" + "a" * 32
+            (root / "inbox.json").write_text(
+                json.dumps(
+                    {
+                        "messages": {
+                            "42": {
+                                "marker": marker,
+                                "album": ["a", "b"],
+                                "media": {"фото-1": str(img1), "фото-2": str(img2)},
+                            }
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(photos_for(marker, root=root), [img1.resolve(), img2.resolve()])
+            with self.assertRaises(ValueError):
+                photos_for("BADMARKER", root=root)
+
 
 if __name__ == "__main__":
     unittest.main()

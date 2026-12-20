@@ -76,7 +76,10 @@ python3 digitize.py scan photo.jpg --engine codex
 python3 digitize.py scan photo.jpg --engine agy
 
 # Указать конкретные модели (или через переменные OCR_CODEX_MODEL / OCR_AGY_MODEL)
-python3 digitize.py scan photo.jpg --codex-model gpt-6.2-sol --agy-model gemini-4-neon-medium
+python3 digitize.py scan photo.jpg --codex-model gpt-6.3-astra --agy-model gemini-4-neon-medium
+
+# Сразу создать Google Документ (доступ на редактирование по ссылке) и отправить готовые сообщения в Telegram:
+python3 digitize.py scan photo.jpg --gdoc --gdoc-public --send-telegram
 ```
 
 ### Самообучение (личный словарь правок)

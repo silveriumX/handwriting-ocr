@@ -6,6 +6,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -15,9 +16,11 @@ import exporter
 import glossary
 from preprocess import dispute_crop, enhance, load_image, split_pages, strips
 from router import AGY, CODEX, RouterError, SubscriptionRouter, detect_backends
+from telegram_input import photos_for
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_OUT_DIR = ROOT / "output"
+TELEGRAM_SENDER = Path.home() / "Documents/tools/telegram-delivery/sender.py"
 AREAS = ("Работа", "Дом", "Здоровье", "Учёба", "Личное", "Другое")
 STATUSES = {"open": "Открыто", "crossed_out": "Сделано", "done": "Сделано", "uncertain": "Уточнить"}
 
@@ -355,7 +358,16 @@ def save_outputs(out_dir, title, md_body, html_body, now):
     return str(md_path), str(html_path)
 
 
-def result_json(pages, tasks, uncertain, md_path, html_path, backends_used):
+def result_json(
+    pages,
+    tasks,
+    uncertain,
+    md_path,
+    html_path,
+    backends_used,
+    telegram_text="",
+    telegram_messages=None,
+):
     return {
         "ok": True,
         "google_doc_url": None,
@@ -365,11 +377,33 @@ def result_json(pages, tasks, uncertain, md_path, html_path, backends_used):
         "uncertain_count": len(uncertain),
         "uncertain_items": uncertain,
         "backends_used": backends_used,
+        "telegram_text": telegram_text,
+        "telegram_messages": list(telegram_messages or []),
+        "telegram_sent": False,
+        "telegram_sent_count": 0,
         "short_summary": (
             f"Страниц: {len(pages)} · задач: {sum(map(len, tasks.values()))} · "
             f"уточнить: {len(uncertain)}"
         ),
     }
+
+
+def send_telegram_messages(messages, audience="personal"):
+    if not TELEGRAM_SENDER.is_file():
+        raise RuntimeError(f"Не найден отправитель Telegram: {TELEGRAM_SENDER}")
+    sent = 0
+    for message in messages:
+        proc = subprocess.run(
+            [sys.executable, str(TELEGRAM_SENDER), "--audience", audience, "--message", message],
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            raise RuntimeError(f"Telegram delivery error: {err[:240]}")
+        sent += 1
+    return sent
 
 
 def scan(args):
@@ -418,6 +452,22 @@ def scan(args):
             result["google_doc_url"] = publisher.publish(title, pages, tasks, uncertain, blocks)
         except Exception as error:
             result.update(ok=False, error=f"Google Docs: {error}")
+
+    tg_text = exporter.render_telegram_text(
+        title, pages, tasks, uncertain, blocks, google_doc_url=result["google_doc_url"]
+    )
+    tg_messages = exporter.split_telegram_messages(tg_text)
+    result["telegram_text"] = tg_text
+    result["telegram_messages"] = tg_messages
+
+    if args.send_telegram and tg_messages:
+        try:
+            result["telegram_sent_count"] = send_telegram_messages(
+                tg_messages, audience=args.telegram_audience
+            )
+            result["telegram_sent"] = True
+        except Exception as error:
+            result["telegram_error"] = str(error)
     return result
 
 
@@ -455,7 +505,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
 
     scan_parser = commands.add_parser("scan", help="Оцифровать фото страниц или разворотов")
-    scan_parser.add_argument("images", nargs="+", type=Path, help="Пути к JPG/PNG файлам")
+    scan_parser.add_argument("images", nargs="*", type=Path, help="Пути к JPG/PNG файлам")
+    scan_parser.add_argument("--telegram-marker", help=argparse.SUPPRESS)
     scan_parser.add_argument("--title", help="Название итогового документа")
     scan_parser.add_argument("--mode", choices=("fast", "pro"), default="fast", help="fast (Codex→AGY) или pro (AGY→Codex)")
     scan_parser.add_argument("--engine", choices=("auto", "codex", "agy"), default="auto", help="Выбор подписки")
@@ -466,6 +517,8 @@ def main():
     scan_parser.add_argument("--timeout", type=int, default=240, help="Таймаут одного шага модели (сек)")
     scan_parser.add_argument("--gdoc", action="store_true", help="Также создать Google Документ (нужен Google ADC)")
     scan_parser.add_argument("--gdoc-public", action="store_true", help="Открыть Google Документ на редактирование по ссылке")
+    scan_parser.add_argument("--send-telegram", action="store_true", help="Отправить готовые сообщения в Telegram через telegram-delivery")
+    scan_parser.add_argument("--telegram-audience", default="personal", help="Аудитория telegram-delivery (по умолчанию personal)")
 
     learn_parser = commands.add_parser("learn", help="Запомнить исправление слова для следующих страниц")
     learn_parser.add_argument("before", help="Ошибочное распознавание")
@@ -478,6 +531,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "scan":
+            if bool(args.images) == bool(args.telegram_marker):
+                raise ValueError("Укажите исходные фото или --telegram-marker")
+            if args.telegram_marker:
+                args.images = photos_for(args.telegram_marker)
             result = scan(args)
         elif args.command == "learn":
             glossary.learn(args.before, args.after, args.note, path=args.glossary)

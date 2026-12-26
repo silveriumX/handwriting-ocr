@@ -103,6 +103,25 @@ python3 digitize.py scan photo.jpg --gdoc
 python3 digitize.py scan photo.jpg --gdoc --gdoc-public
 ```
 
+## Быстрый онлайн-режим с камеры телефона (`live_ocr.py` / `notebook-ocr`)
+
+Для живой работы с бумажной тетрадью и схемами за **~10–15 секунд** (без установки приложений на телефон и без пробуждения экрана):
+
+1. **Камера Xiaomi 13T через `scrcpy`** — за ~3.5 сек захватывает чёткий кадр `2560x1920` с тыловой камеры с автофокусом.
+2. **Автоконтраст (`preprocess.py`)** — за ~0.3 сек выравнивает свет и усиливает ручку/стрелки.
+3. **Один прямой прогон через Астру (`gpt-6.3-astra`, `--service-tier fast`)** — за ~7–10 сек читает текст + раскладывает схему (узлы, стрелки, рамки, Mermaid) с подмешиванием общего словаря почерка.
+4. **Доставка в BB** — отдаёт JSON/Markdown в текущий тред или отправляет фото вложением + расшифровку через `--send-thread` / `--send-active`.
+
+```sh
+notebook-ocr doctor
+notebook-ocr preview                        # проверить ракурс камеры (3-4 сек)
+notebook-ocr config --rotate 90 --zoom 1.4  # сохранить параметры штатива
+notebook-ocr snap                           # фото с Xiaomi 13T -> Астра fast -> JSON/MD
+notebook-ocr snap --photo page.jpg          # быстрый прогон по готовому фото
+notebook-ocr snap --send-active             # отправить фото + расшифровку в активный тред BB
+notebook-ocr learn "Визиум" "Vizium"        # обучить общий словарь почерка
+```
+
 ## Тесты
 
 ```sh
